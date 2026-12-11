@@ -58,18 +58,18 @@ function spanColor(s: SpanRow) {
 
 function Waterfall({ spans, large = false }: { spans: SpanRow[]; large?: boolean }) {
   if (!spans.length) {
-    return <p className={`font-mono text-muted-foreground ${large ? "text-sm" : "text-[11px]"}`}>No span breakdown for this trace.</p>;
+    return <p className="font-mono text-sm text-muted-foreground">No span breakdown for this trace.</p>;
   }
   const total = Math.max(1, ...spans.map((s) => s.start_ms + s.duration_ms));
   return (
-    <div className={`space-y-2 font-mono ${large ? "text-sm" : "text-[11px]"}`}>
+    <div className="space-y-3 font-mono text-sm">
       {spans.map((s) => (
         <div key={s.span_id}>
           <div className="flex justify-between gap-2">
             <span className={`truncate ${s.parent_span_id ? "pl-4 text-muted-foreground" : "font-semibold"}`}>{s.parent_span_id ? "└ " : ""}{s.name}</span>
             <span className="shrink-0">{s.duration_ms.toFixed(1)} ms</span>
           </div>
-          <div className={`relative mt-0.5 rounded-sm bg-muted ${large ? "h-3" : "h-2"}`}>
+          <div className="relative mt-1 h-4 rounded-sm bg-muted">
             <div className="absolute h-full rounded-sm" style={{ left: `${(s.start_ms / total) * 100}%`, width: `${Math.max(1, (s.duration_ms / total) * 100)}%`, background: spanColor(s) }} />
           </div>
           {!large && <div className="text-[10px] text-muted-foreground">span {s.span_id}</div>}
@@ -350,7 +350,11 @@ function Index() {
                 <button onClick={() => setSelectedId(null)} className="text-xs text-muted-foreground hover:text-foreground">Close</button>
               </div>
               <p className="mt-3 break-all font-mono text-sm"><span className="text-muted-foreground">{selected.method}</span> {selected.path}</p>
-              <dl className="mt-4 grid grid-cols-2 gap-3 font-mono text-xs">
+              <div className="mt-4 rounded-md border border-border bg-background p-4">
+                <h3 className="mb-3 text-xs uppercase tracking-wider text-muted-foreground">Waterfall</h3>
+                <Waterfall spans={selectedSpans} />
+              </div>
+              <dl className="mt-5 grid grid-cols-2 gap-3 font-mono text-xs">
                 {([
                   ["status", <span className={statusClass(st(selected))}>{st(selected)}</span>],
                   ["duration", `${dur(selected).toFixed(2)} ms`],
@@ -370,8 +374,6 @@ function Index() {
                   </>
                 )}
               </dl>
-              <h3 className="mt-6 mb-2 text-xs uppercase tracking-wider text-muted-foreground">Waterfall</h3>
-              <Waterfall spans={selectedSpans} />
             </div>
           ) : (
             <div className="grid h-full place-items-center text-center text-sm text-muted-foreground">
