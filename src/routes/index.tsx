@@ -255,6 +255,13 @@ function Index() {
                   <div key={k}><dt className="text-muted-foreground">{k}</dt><dd className="truncate">{v}</dd></div>
                 ))}
                 <div className="col-span-2"><dt className="text-muted-foreground">trace id</dt><dd className="break-all">{selected.trace_id}</dd></div>
+                {selected.span_id && (
+                  <>
+                    <div className="col-span-2"><dt className="text-muted-foreground">span id</dt><dd className="break-all">{selected.span_id}</dd></div>
+                    <div className="col-span-2"><dt className="text-muted-foreground">traceparent</dt><dd className="break-all text-primary">00-{selected.trace_id}-{selected.span_id}-01</dd></div>
+                    <p className="col-span-2 text-[11px] text-muted-foreground">Sent as a W3C traceparent header — the same trace ID appears in Supabase's API gateway logs.</p>
+                  </>
+                )}
               </dl>
               <h3 className="mt-6 mb-2 text-xs uppercase tracking-wider text-muted-foreground">Timing</h3>
               <div className="font-mono text-[11px]">

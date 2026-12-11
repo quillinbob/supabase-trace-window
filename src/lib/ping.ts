@@ -29,12 +29,15 @@ export function statusFromError(error: { code?: string; status?: number } | null
 
 export async function sendPing(source: "auto" | "manual", name: string): Promise<void> {
   const trace_id = makeTraceId();
+  const span_id = makeSpanId();
+  const traceparent = makeTraceparent(trace_id, span_id);
   const start = performance.now();
-  const res = await db.from("traces").select("id").limit(1);
+  // Real W3C trace context: Supabase's API gateway records this trace ID in its logs.
+  const res = await db.from("traces").select("id").limit(1).setHeader("traceparent", traceparent);
   const duration_ms = Math.round((performance.now() - start) * 100) / 100;
   const status = statusFromError(res.error, res.status);
   const { error } = await db.from("traces").insert({
-    name, source, service: "rest", method: "GET", path: "/rest/v1/traces", status, duration_ms, trace_id,
+    name, source, service: "rest", method: "GET", path: "/rest/v1/traces", status, duration_ms, trace_id, span_id,
   });
   if (error) throw new Error(error.message);
 }
