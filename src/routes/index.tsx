@@ -44,6 +44,11 @@ function Index() {
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [now, setNow] = useState(0);
+  const [big, setBig] = useState(false);
+
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).has("screen")) setBig(true);
+  }, []);
 
   useEffect(() => {
     setNow(Date.now());
@@ -114,6 +119,14 @@ function Index() {
     return b;
   }, [filtered, now]);
   const peak = Math.max(1, ...buckets.map((x) => x.ok + x.err));
+  const chartPx = big ? 112 : 48;
+
+  const humans = useMemo(() => traces.filter((t) => t.source === "manual"), [traces]);
+  const latestHuman = humans[0] ?? null;
+  const fastestHuman = useMemo(
+    () => humans.reduce<TraceRow | null>((best, t) => (!best || dur(t) < dur(best) ? t : best), null),
+    [humans],
+  );
 
   const selected = traces.find((t) => t.id === selectedId) ?? null;
   const toggleService = (s: string) => setServices((prev) => {
@@ -145,9 +158,48 @@ function Index() {
             <span className={`size-2 rounded-full ${auto ? "live-dot bg-primary" : "bg-muted-foreground"}`} />
             Auto traffic {auto ? "ON" : "OFF"}
           </button>
+          <button onClick={() => setBig((b) => !b)} aria-pressed={big}
+            className="rounded-md border border-border bg-secondary px-3 py-2 font-mono text-xs text-foreground hover:bg-accent">
+            {big ? "Exit big screen" : "Big screen"}
+          </button>
         </div>
       </header>
       {error && <div className="border-b border-border bg-destructive/15 px-6 py-2 text-xs text-destructive">{error}</div>}
+
+      {big && (
+        <section className="grid gap-px border-b border-border bg-border md:grid-cols-[1fr_1fr_auto]">
+          <div className="bg-background px-8 py-6">
+            <div className="text-sm uppercase tracking-wider text-muted-foreground">Latest human ping</div>
+            {latestHuman ? (
+              <div key={latestHuman.id} className="row-flash mt-2">
+                <div className="truncate text-5xl font-semibold text-primary">{latestHuman.name}</div>
+                <div className="mt-1 font-mono text-3xl">{dur(latestHuman).toFixed(0)} ms</div>
+                <div className="mt-2 truncate font-mono text-sm text-muted-foreground">trace {latestHuman.trace_id}</div>
+              </div>
+            ) : (
+              <div className="mt-2 text-3xl text-muted-foreground">Waiting for the first PING…</div>
+            )}
+          </div>
+          <div className="bg-background px-8 py-6">
+            <div className="text-sm uppercase tracking-wider text-muted-foreground">Fastest human 🏆</div>
+            {fastestHuman ? (
+              <div className="mt-2">
+                <div className="truncate text-5xl font-semibold">{fastestHuman.name}</div>
+                <div className="mt-1 font-mono text-3xl text-primary">{dur(fastestHuman).toFixed(0)} ms</div>
+              </div>
+            ) : (
+              <div className="mt-2 text-3xl text-muted-foreground">—</div>
+            )}
+          </div>
+          <div className="flex items-center gap-5 bg-background px-8 py-6">
+            <img src="/qr.svg" alt="QR code for supabase-trace-window.lovable.app" className="size-36 rounded-md bg-white p-1" />
+            <div>
+              <div className="text-2xl font-semibold">Scan &amp; tap PING</div>
+              <div className="mt-1 font-mono text-sm text-muted-foreground">supabase-trace-window<br />.lovable.app</div>
+            </div>
+          </div>
+        </section>
+      )}
 
       <section className="grid grid-cols-2 gap-px border-b border-border bg-border sm:grid-cols-5">
         {[
@@ -157,26 +209,26 @@ function Index() {
           ["p95", `${stats.p95.toFixed(0)} ms`],
           ["5xx rate", `${stats.err.toFixed(1)}%`],
         ].map(([k, v]) => (
-          <div key={k} className="bg-background px-6 py-3">
-            <div className="text-[11px] uppercase tracking-wider text-muted-foreground">{k}</div>
-            <div className="font-mono text-xl">{v}</div>
+          <div key={k} className={`bg-background ${big ? "px-8 py-5" : "px-6 py-3"}`}>
+            <div className={`uppercase tracking-wider text-muted-foreground ${big ? "text-sm" : "text-[11px]"}`}>{k}</div>
+            <div className={`font-mono ${big ? "text-4xl" : "text-xl"}`}>{v}</div>
           </div>
         ))}
       </section>
 
       <section className="border-b border-border px-6 py-3">
-        <div className="flex h-12 items-end gap-0.5" aria-label="Requests over the last 60 seconds">
+        <div className="flex items-end gap-0.5" style={{ height: chartPx }} aria-label="Requests over the last 60 seconds">
           {buckets.map((b, i) => (
             <div key={i} className="flex flex-1 flex-col justify-end">
-              <div className="bg-destructive" style={{ height: `${(b.err / peak) * 48}px` }} />
-              <div className="bg-primary/70" style={{ height: `${(b.ok / peak) * 48}px` }} />
+              <div className="bg-destructive" style={{ height: `${(b.err / peak) * chartPx}px` }} />
+              <div className="bg-primary/70" style={{ height: `${(b.ok / peak) * chartPx}px` }} />
             </div>
           ))}
         </div>
         <div className="mt-1 flex justify-between font-mono text-[10px] text-muted-foreground"><span>-60s</span><span>now</span></div>
       </section>
 
-      <section className="flex flex-wrap items-center gap-2 border-b border-border px-6 py-3">
+      <section className={`${big ? "hidden" : "flex"} flex-wrap items-center gap-2 border-b border-border px-6 py-3`}>
         {SERVICES.map((s) => (
           <button key={s} onClick={() => toggleService(s)} aria-pressed={services.has(s)}
             className={`flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-xs ${services.has(s) ? "border-border bg-secondary" : "border-transparent text-muted-foreground opacity-50"}`}>
@@ -192,9 +244,9 @@ function Index() {
           className="ml-auto w-64 rounded-md border border-input bg-card px-3 py-1.5 font-mono text-xs outline-hidden focus:border-ring" />
       </section>
 
-      <main className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_420px]">
-        <div className="max-h-[calc(100vh-280px)] min-h-96 overflow-auto">
-          <table className="w-full font-mono text-xs">
+      <main className={`grid min-h-0 flex-1 ${big ? "" : "lg:grid-cols-[minmax(0,1fr)_420px]"}`}>
+        <div className={`${big ? "" : "max-h-[calc(100vh-280px)]"} min-h-96 overflow-auto`}>
+          <table className={`w-full font-mono ${big ? "text-base" : "text-xs"}`}>
             <thead className="sticky top-0 bg-background text-left text-muted-foreground">
               <tr className="border-b border-border">
                 <th className="px-6 py-2 font-normal">time</th><th className="font-normal">trace</th><th className="font-normal">service</th>
@@ -235,7 +287,7 @@ function Index() {
           {loading && <p className="p-10 text-center text-sm text-muted-foreground">Loading traces…</p>}
         </div>
 
-        <aside className="border-t border-border bg-card p-6 lg:border-t-0 lg:border-l">
+        <aside className={`${big ? "hidden" : ""} border-t border-border bg-card p-6 lg:border-t-0 lg:border-l`}>
           {selected ? (
             <div>
               <div className="flex items-center justify-between">
