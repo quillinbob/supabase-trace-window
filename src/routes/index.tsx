@@ -305,7 +305,7 @@ function Index() {
             <thead className="sticky top-0 bg-background text-left text-muted-foreground">
               <tr className="border-b border-border">
                 <th className="px-6 py-2 font-normal">time</th><th className="font-normal">trace</th><th className="font-normal">service</th>
-                <th className="font-normal">request</th><th className="font-normal">status</th><th className="pr-6 text-right font-normal">duration</th>
+                <th className="font-normal">request</th><th className="font-normal">status</th><th className="pr-6 text-right font-normal">GET ms</th>
               </tr>
             </thead>
             <tbody>
@@ -357,7 +357,7 @@ function Index() {
               <dl className="mt-5 grid grid-cols-2 gap-3 font-mono text-xs">
                 {([
                   ["status", <span className={statusClass(st(selected))}>{st(selected)}</span>],
-                  ["duration", `${dur(selected).toFixed(2)} ms`],
+                  ["GET duration", `${dur(selected).toFixed(2)} ms`],
                   ["name", selected.name ?? "—"],
                   ["source", selected.source ?? "—"],
                   ["service", selected.service ?? "—"],
