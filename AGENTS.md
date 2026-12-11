@@ -30,5 +30,5 @@ use the editor.
 <!-- LOVABLE:END -->
 
 ## PingScope
-- Supabase logs are read via the Management API logs endpoint in src/lib/supabase-logs.functions.ts; why: anon keys cannot read logs, so a personal access token is required.
-- The user's access token lives only in component state, never stored; why: it grants account-wide access.
+- Every trace row is a real timed ping stored in public.traces (src/lib/ping.ts); why: the user banned simulated data.
+- The list loads the latest 200 then streams INSERTs via Realtime, capped at 200 in memory; why: keeps the view live and light.

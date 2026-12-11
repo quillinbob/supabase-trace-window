@@ -1,16 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useServerFn } from "@tanstack/react-start";
-import { fetchSupabaseTraces } from "@/lib/supabase-logs.functions";
 import { useEffect, useMemo, useState } from "react";
-import { SERVICES, makeTrace, percentile, type Service, type Trace } from "@/lib/traces";
+import { supabase } from "@/integrations/supabase/client";
+import { percentile, sendPing, type TraceRow } from "@/lib/ping";
 
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
       { title: "PingScope — live trace viewer for Supabase" },
-      { name: "description", content: "Stream, filter and inspect Supabase request traces in real time." },
+      { name: "description", content: "Every request to Supabase, traced live. Tap PING to add yours." },
       { property: "og:title", content: "PingScope — live trace viewer for Supabase" },
-      { property: "og:description", content: "Stream, filter and inspect Supabase request traces in real time." },
+      { property: "og:description", content: "Every request to Supabase, traced live. Tap PING to add yours." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
@@ -18,152 +17,137 @@ export const Route = createFileRoute("/")({
   component: Index,
 });
 
-const SERVICE_COLOR: Record<Service, string> = {
+const SERVICES = ["auth", "rest", "storage", "realtime", "functions"] as const;
+const SERVICE_COLOR: Record<string, string> = {
   auth: "var(--chart-3)", rest: "var(--chart-1)", storage: "var(--chart-2)", realtime: "var(--chart-4)", functions: "var(--chart-5)",
 };
-const MAX = 400;
+const MAX = 200;
 type StatusFilter = "all" | "ok" | "4xx" | "5xx";
+
+const st = (t: TraceRow) => t.status ?? 0;
+const dur = (t: TraceRow) => Number(t.duration_ms ?? 0);
+const ms = (t: TraceRow) => new Date(t.created_at).getTime();
 
 function statusClass(s: number) {
   return s >= 500 ? "text-destructive" : s >= 400 ? "text-warning" : "text-primary";
 }
 
 function Index() {
-  const [traces, setTraces] = useState<Trace[]>([]);
-  const [paused, setPaused] = useState(false);
-  const [services, setServices] = useState<Set<Service>>(new Set(SERVICES));
+  const [traces, setTraces] = useState<TraceRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [auto, setAuto] = useState(false);
+  const [name, setName] = useState("");
+  const [pinging, setPinging] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [services, setServices] = useState<Set<string>>(new Set(SERVICES));
   const [status, setStatus] = useState<StatusFilter>("all");
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [conn, setConn] = useState<{ projectRef: string; token: string } | null>(null);
-  const [refInput, setRefInput] = useState("");
-  const [tokenInput, setTokenInput] = useState("");
-  const [connError, setConnError] = useState<string | null>(null);
-  const [showConnect, setShowConnect] = useState(false);
-  const fetchLogs = useServerFn(fetchSupabaseTraces);
+  const [now, setNow] = useState(0);
 
   useEffect(() => {
-    if (!conn || paused) return;
+    setNow(Date.now());
+    const i = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(i);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void supabase.from("traces").select("*").order("created_at", { ascending: false }).limit(MAX).then(({ data, error: e }) => {
+      if (!active) return;
+      if (e) setError("Couldn't load traces.");
+      else setTraces((prev) => {
+        const seen = new Set(prev.map((t) => t.id));
+        return [...prev, ...(data ?? []).filter((t) => !seen.has(t.id))].slice(0, MAX);
+      });
+      setLoading(false);
+    });
+    const channel = supabase
+      .channel(`traces-${Math.random().toString(36).slice(2)}`)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "traces" }, (payload) => {
+        const row = payload.new as TraceRow;
+        setTraces((prev) => (prev.some((t) => t.id === row.id) ? prev : [row, ...prev].slice(0, MAX)));
+      })
+      .subscribe();
+    return () => { active = false; void supabase.removeChannel(channel); };
+  }, []);
+
+  useEffect(() => {
+    if (!auto) return;
     let cancelled = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
-      try {
-        const res = await fetchLogs({ data: conn });
-        if (cancelled) return;
-        if (res.error) setConnError(res.error);
-        else {
-          setConnError(null);
-          setTraces((prev) => {
-            const seen = new Set(prev.map((t) => t.id));
-            const fresh = res.traces.filter((t) => !seen.has(t.id));
-            return [...fresh, ...prev].sort((a, b) => b.time - a.time).slice(0, MAX);
-          });
-        }
-      } catch {
-        if (!cancelled) setConnError("Couldn't reach Supabase. Retrying…");
-      }
-      if (!cancelled) timer = setTimeout(poll, 5000);
-    };
-    void poll();
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [conn, paused, fetchLogs]);
+    const i = setInterval(() => {
+      if (!cancelled) sendPing("auto", "auto").catch(() => setError("An automatic ping failed."));
+    }, 2000);
+    return () => { cancelled = true; clearInterval(i); };
+  }, [auto]);
 
-  useEffect(() => {
-    if (paused || conn) return;
-    let timer: ReturnType<typeof setTimeout>;
-    const tick = () => {
-      setTraces((prev) => [makeTrace(Date.now()), ...prev].slice(0, MAX));
-      timer = setTimeout(tick, 120 + Math.random() * 500);
-    };
-    tick();
-    return () => clearTimeout(timer);
-  }, [paused, conn]);
+  const ping = async () => {
+    setPinging(true); setError(null);
+    try { await sendPing("manual", name.trim() || "anonymous"); }
+    catch { setError("Your ping couldn't be saved. Try again."); }
+    finally { setPinging(false); }
+  };
 
   const filtered = useMemo(() => traces.filter((t) => {
-    if (!services.has(t.service)) return false;
-    if (status === "ok" && t.status >= 400) return false;
-    if (status === "4xx" && (t.status < 400 || t.status >= 500)) return false;
-    if (status === "5xx" && t.status < 500) return false;
+    if (!services.has(t.service ?? "rest")) return false;
+    const s = st(t);
+    if (status === "ok" && s >= 400) return false;
+    if (status === "4xx" && (s < 400 || s >= 500)) return false;
+    if (status === "5xx" && s < 500) return false;
     const q = query.trim().toLowerCase();
-    return !q || `${t.method} ${t.path} ${t.status} ${t.region}`.toLowerCase().includes(q);
+    return !q || `${t.name ?? ""} ${t.method ?? ""} ${t.path ?? ""} ${s} ${t.trace_id ?? ""}`.toLowerCase().includes(q);
   }), [traces, services, status, query]);
 
   const stats = useMemo(() => {
-    const d = filtered.map((t) => t.duration);
-    const errors = filtered.filter((t) => t.status >= 500).length;
-    const newest = filtered[0]?.time ?? 0;
-    const lastMin = filtered.filter((t) => newest - t.time < 10000).length / 10;
-    return { count: filtered.length, p50: percentile(d, 50), p95: percentile(d, 95), err: filtered.length ? (errors / filtered.length) * 100 : 0, rps: lastMin };
-  }, [filtered]);
+    const d = filtered.map(dur);
+    const errors = filtered.filter((t) => st(t) >= 500).length;
+    const recent = filtered.filter((t) => now - ms(t) < 10000).length / 10;
+    return { count: filtered.length, p50: percentile(d, 50), p95: percentile(d, 95), err: filtered.length ? (errors / filtered.length) * 100 : 0, rps: recent };
+  }, [filtered, now]);
 
   const buckets = useMemo(() => {
-    const newest = conn ? Date.now() : (traces[0]?.time ?? 0);
     const b = Array.from({ length: 60 }, () => ({ ok: 0, err: 0 }));
     for (const t of filtered) {
-      const i = 59 - Math.floor((newest - t.time) / 1000);
-      const slot = b[i];
-      if (slot) { if (t.status >= 400) slot.err++; else slot.ok++; }
+      const slot = b[59 - Math.floor((now - ms(t)) / 1000)];
+      if (slot) { if (st(t) >= 400) slot.err++; else slot.ok++; }
     }
     return b;
-  }, [filtered, traces]);
+  }, [filtered, now]);
   const peak = Math.max(1, ...buckets.map((x) => x.ok + x.err));
 
   const selected = traces.find((t) => t.id === selectedId) ?? null;
-
-  const toggleService = (s: Service) => setServices((prev) => {
+  const toggleService = (s: string) => setServices((prev) => {
     const n = new Set(prev); if (n.has(s)) n.delete(s); else n.add(s); return n;
   });
 
   return (
     <div className="flex min-h-screen flex-col bg-background text-foreground">
-      <header className="flex items-center justify-between gap-4 border-b border-border px-6 py-3">
+      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border px-6 py-3">
         <div className="flex min-w-0 items-center gap-3">
           <div className="grid size-8 shrink-0 place-items-center rounded-md bg-primary text-primary-foreground" style={{ boxShadow: "var(--glow)" }}>
             <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><path d="M2 12h4l3-8 6 16 3-8h4" /></svg>
           </div>
           <div className="min-w-0">
             <h1 className="truncate text-lg font-semibold tracking-tight">PingScope</h1>
-            <p className="truncate text-xs text-muted-foreground">Live trace viewer for Supabase · {conn ? `project ${conn.projectRef}` : "demo stream"}</p>
+            <p className="truncate text-xs text-muted-foreground">Every request to Supabase, traced live. Tap PING to add yours.</p>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-        <button onClick={() => {
-            if (conn) { setConn(null); setTraces([]); setConnError(null); } else setShowConnect((v) => !v);
-          }}
-          className="rounded-md border border-border px-3 py-1.5 font-mono text-xs hover:bg-accent">
-          {conn ? "Disconnect" : "Connect project"}
-        </button>
-        <button
-          onClick={() => setPaused((p) => !p)}
-          className="flex shrink-0 items-center gap-2 rounded-md border border-border bg-secondary px-3 py-1.5 font-mono text-xs hover:bg-accent"
-        >
-          <span className={`size-2 rounded-full ${paused ? "bg-muted-foreground" : "live-dot bg-primary"}`} />
-          {paused ? "Resume" : "Pause"}
-        </button>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" aria-label="Your name" maxLength={40}
+            className="w-40 rounded-md border border-input bg-card px-3 py-2 font-mono text-xs outline-hidden focus:border-ring" />
+          <button onClick={() => void ping()} disabled={pinging}
+            className="rounded-md bg-primary px-6 py-2 font-mono text-sm font-bold tracking-widest text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+            style={{ boxShadow: "var(--glow)" }}>
+            {pinging ? "…" : "PING"}
+          </button>
+          <button onClick={() => setAuto((a) => !a)} role="switch" aria-checked={auto}
+            className="flex items-center gap-2 rounded-md border border-border bg-secondary px-3 py-2 font-mono text-xs hover:bg-accent">
+            <span className={`size-2 rounded-full ${auto ? "live-dot bg-primary" : "bg-muted-foreground"}`} />
+            Auto traffic {auto ? "ON" : "OFF"}
+          </button>
         </div>
       </header>
-      {showConnect && !conn && (
-        <form onSubmit={(e) => {
-            e.preventDefault();
-            const projectRef = refInput.trim(); const token = tokenInput.trim();
-            if (!/^[a-z0-9]{20}$/.test(projectRef)) { setConnError("Project ref should be the 20-character ID from your project URL."); return; }
-            if (token.length < 10) { setConnError("Paste a personal access token."); return; }
-            setTraces([]); setSelectedId(null); setConnError(null); setConn({ projectRef, token }); setShowConnect(false);
-          }}
-          className="flex flex-wrap items-end gap-3 border-b border-border bg-card px-6 py-4">
-          <label className="text-xs text-muted-foreground">Project ref
-            <input value={refInput} onChange={(e) => setRefInput(e.target.value)} placeholder="abcdefghijklmnopqrst"
-              className="mt-1 block w-56 rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs text-foreground outline-hidden focus:border-ring" />
-          </label>
-          <label className="text-xs text-muted-foreground">Personal access token
-            <input type="password" value={tokenInput} onChange={(e) => setTokenInput(e.target.value)} placeholder="sbp_…"
-              className="mt-1 block w-72 rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs text-foreground outline-hidden focus:border-ring" />
-          </label>
-          <button type="submit" className="rounded-md bg-primary px-4 py-1.5 text-xs font-semibold text-primary-foreground">Start streaming</button>
-          <p className="basis-full text-[11px] text-muted-foreground">Create a token under Account → Access Tokens in Supabase. It stays in this tab only and is never saved.</p>
-        </form>
-      )}
-      {connError && <div className="border-b border-border bg-destructive/15 px-6 py-2 text-xs text-destructive">{connError}</div>}
+      {error && <div className="border-b border-border bg-destructive/15 px-6 py-2 text-xs text-destructive">{error}</div>}
 
       <section className="grid grid-cols-2 gap-px border-b border-border bg-border sm:grid-cols-5">
         {[
@@ -204,7 +188,7 @@ function Index() {
           <button key={f} onClick={() => setStatus(f)} aria-pressed={status === f}
             className={`rounded-md px-2.5 py-1 font-mono text-xs ${status === f ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent"}`}>{f}</button>
         ))}
-        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter path, status, region…" aria-label="Search traces"
+        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter name, path, status, trace…" aria-label="Search traces"
           className="ml-auto w-64 rounded-md border border-input bg-card px-3 py-1.5 font-mono text-xs outline-hidden focus:border-ring" />
       </section>
 
@@ -213,24 +197,37 @@ function Index() {
           <table className="w-full font-mono text-xs">
             <thead className="sticky top-0 bg-background text-left text-muted-foreground">
               <tr className="border-b border-border">
-                <th className="px-6 py-2 font-normal">time</th><th className="font-normal">service</th><th className="font-normal">request</th>
-                <th className="font-normal">status</th><th className="pr-6 text-right font-normal">duration</th>
+                <th className="px-6 py-2 font-normal">time</th><th className="font-normal">trace</th><th className="font-normal">service</th>
+                <th className="font-normal">request</th><th className="font-normal">status</th><th className="pr-6 text-right font-normal">duration</th>
               </tr>
             </thead>
             <tbody>
-              {filtered.map((t) => (
-                <tr key={t.id} onClick={() => setSelectedId(t.id)}
-                  className={`row-flash cursor-pointer border-b border-border/50 hover:bg-accent ${selectedId === t.id ? "bg-accent" : ""}`}>
-                  <td className="whitespace-nowrap px-6 py-1.5 text-muted-foreground">{new Date(t.time).toLocaleTimeString([], { hour12: false })}.{String(t.time % 1000).padStart(3, "0")}</td>
-                  <td><span className="flex items-center gap-1.5"><span className="size-2 rounded-full" style={{ background: SERVICE_COLOR[t.service] }} />{t.service}</span></td>
-                  <td className="max-w-0 truncate pr-4"><span className="text-muted-foreground">{t.method}</span> {t.path}</td>
-                  <td className={statusClass(t.status)}>{t.status}</td>
-                  <td className={`pr-6 text-right ${t.duration > 500 ? "text-warning" : ""}`}>{t.duration.toFixed(1)} ms</td>
-                </tr>
-              ))}
+              {filtered.map((t) => {
+                const manual = t.source === "manual";
+                const time = ms(t);
+                return (
+                  <tr key={t.id} onClick={() => setSelectedId(t.id)}
+                    className={`row-flash cursor-pointer border-b border-border/50 hover:bg-accent ${selectedId === t.id ? "bg-accent" : manual ? "bg-primary/10" : ""}`}>
+                    <td className={`whitespace-nowrap px-6 py-1.5 text-muted-foreground ${manual ? "border-l-2 border-primary" : ""}`}>
+                      {new Date(time).toLocaleTimeString([], { hour12: false })}.{String(time % 1000).padStart(3, "0")}
+                    </td>
+                    <td className="text-muted-foreground">{(t.trace_id ?? "").slice(0, 8)}</td>
+                    <td><span className="flex items-center gap-1.5"><span className="size-2 rounded-full" style={{ background: SERVICE_COLOR[t.service ?? "rest"] }} />{t.service}</span></td>
+                    <td className="max-w-0 truncate pr-4">
+                      {manual && <span className="mr-2 rounded-sm bg-primary px-1.5 py-0.5 font-semibold text-primary-foreground">{t.name}</span>}
+                      <span className="text-muted-foreground">{t.method}</span> {t.path}
+                    </td>
+                    <td className={statusClass(st(t))}>{st(t)}</td>
+                    <td className={`pr-6 text-right ${dur(t) > 500 ? "text-warning" : ""}`}>{dur(t).toFixed(1)} ms</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
-          {filtered.length === 0 && <p className="p-10 text-center text-sm text-muted-foreground">No traces match these filters.</p>}
+          {!loading && filtered.length === 0 && (
+            <p className="p-10 text-center text-sm text-muted-foreground">{traces.length ? "No traces match these filters." : "No traces yet. Tap PING to send the first one."}</p>
+          )}
+          {loading && <p className="p-10 text-center text-sm text-muted-foreground">Loading traces…</p>}
         </div>
 
         <aside className="border-t border-border bg-card p-6 lg:border-t-0 lg:border-l">
@@ -242,20 +239,25 @@ function Index() {
               </div>
               <p className="mt-3 break-all font-mono text-sm"><span className="text-muted-foreground">{selected.method}</span> {selected.path}</p>
               <dl className="mt-4 grid grid-cols-2 gap-3 font-mono text-xs">
-                {[["status", <span className={statusClass(selected.status)}>{selected.status}</span>], ["duration", `${selected.duration.toFixed(1)} ms`], ["service", selected.service], ["region", selected.region], ["trace id", selected.id]].map(([k, v]) => (
-                  <div key={String(k)}><dt className="text-muted-foreground">{k}</dt><dd className="truncate">{v}</dd></div>
+                {([
+                  ["status", <span className={statusClass(st(selected))}>{st(selected)}</span>],
+                  ["duration", `${dur(selected).toFixed(2)} ms`],
+                  ["name", selected.name ?? "—"],
+                  ["source", selected.source ?? "—"],
+                  ["service", selected.service ?? "—"],
+                  ["time", new Date(selected.created_at).toLocaleString()],
+                ] as const).map(([k, v]) => (
+                  <div key={k}><dt className="text-muted-foreground">{k}</dt><dd className="truncate">{v}</dd></div>
                 ))}
+                <div className="col-span-2"><dt className="text-muted-foreground">trace id</dt><dd className="break-all">{selected.trace_id}</dd></div>
               </dl>
-              <h3 className="mt-6 mb-2 text-xs uppercase tracking-wider text-muted-foreground">Spans</h3>
-              <div className="space-y-1.5">
-                {selected.spans.map((s, i) => (
-                  <div key={i} className="font-mono text-[11px]">
-                    <div className="flex justify-between"><span style={{ paddingLeft: s.depth * 10 }}>{s.name}</span><span className="text-muted-foreground">{s.duration.toFixed(1)} ms</span></div>
-                    <div className="relative mt-0.5 h-2 rounded-sm bg-muted">
-                      <div className="absolute h-2 rounded-sm" style={{ left: `${(s.start / selected.duration) * 100}%`, width: `${Math.max(1, (s.duration / selected.duration) * 100)}%`, background: SERVICE_COLOR[selected.service] }} />
-                    </div>
-                  </div>
-                ))}
+              <h3 className="mt-6 mb-2 text-xs uppercase tracking-wider text-muted-foreground">Timing</h3>
+              <div className="font-mono text-[11px]">
+                <div className="flex justify-between"><span>supabase.select traces</span><span className="text-muted-foreground">{dur(selected).toFixed(2)} ms</span></div>
+                <div className="relative mt-0.5 h-2 rounded-sm bg-muted">
+                  <div className="absolute h-2 rounded-sm" style={{ width: `${Math.min(100, Math.max(2, (dur(selected) / Math.max(1, stats.p95 * 1.5)) * 100))}%`, background: SERVICE_COLOR[selected.service ?? "rest"] }} />
+                </div>
+                <p className="mt-2 text-muted-foreground">Bar scaled against 1.5× current p95.</p>
               </div>
             </div>
           ) : (

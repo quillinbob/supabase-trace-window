@@ -1,1 +1,0 @@
-- [ ] Confirm live log reading with a real Supabase project ref + access token (waits on user)

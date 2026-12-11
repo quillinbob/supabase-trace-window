@@ -1,0 +1,35 @@
+import { supabase } from "@/integrations/supabase/client";
+import type { Tables } from "@/integrations/supabase/types";
+
+export type TraceRow = Tables<"traces">;
+
+export function makeTraceId(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export function statusFromError(error: { code?: string; status?: number } | null, httpStatus?: number): number {
+  if (!error) return 200;
+  if (httpStatus && httpStatus >= 400) return httpStatus;
+  return 500;
+}
+
+export async function sendPing(source: "auto" | "manual", name: string): Promise<void> {
+  const trace_id = makeTraceId();
+  const start = performance.now();
+  const res = await supabase.from("traces").select("id").limit(1);
+  const duration_ms = Math.round((performance.now() - start) * 100) / 100;
+  const status = statusFromError(res.error, res.status);
+  const { error } = await supabase.from("traces").insert({
+    name, source, service: "rest", method: "GET", path: "/rest/v1/traces", status, duration_ms, trace_id,
+  });
+  if (error) throw new Error(error.message);
+}
+
+export function percentile(values: number[], p: number): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const idx = Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1);
+  return sorted[Math.max(0, idx)] ?? 0;
+}
