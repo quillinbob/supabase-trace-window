@@ -28,3 +28,7 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## PingScope
+- Supabase logs are read via the Management API logs endpoint in src/lib/supabase-logs.functions.ts; why: anon keys cannot read logs, so a personal access token is required.
+- The user's access token lives only in component state, never stored; why: it grants account-wide access.
