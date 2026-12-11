@@ -30,5 +30,5 @@ use the editor.
 <!-- LOVABLE:END -->
 
 ## PingScope
-- Every trace row is a real timed ping stored in public.traces (src/lib/ping.ts); why: the user banned simulated data.
+- Every trace row is a real timed ping stored in the traces table of the user's own external Supabase project via `db` in src/lib/db.ts (src/lib/ping.ts); never use the Lovable Cloud client for app data; why: the user banned simulated data.
 - The list loads the latest 200 then streams INSERTs via Realtime, capped at 200 in memory; why: keeps the view live and light.

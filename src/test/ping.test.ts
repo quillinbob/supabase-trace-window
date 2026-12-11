@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
+vi.mock("@/lib/db", () => ({ db: {} }));
 import { makeTraceId, statusFromError } from "@/lib/ping";
 
 describe("ping", () => {

@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
-import { supabase } from "@/integrations/supabase/client";
+import { db } from "@/lib/db";
 import { percentile, sendPing, type TraceRow } from "@/lib/ping";
 
 export const Route = createFileRoute("/")({
@@ -53,7 +53,7 @@ function Index() {
 
   useEffect(() => {
     let active = true;
-    void supabase.from("traces").select("*").order("created_at", { ascending: false }).limit(MAX).then(({ data, error: e }) => {
+    void db.from("traces").select("*").order("created_at", { ascending: false }).limit(MAX).then(({ data, error: e }) => {
       if (!active) return;
       if (e) setError("Couldn't load traces.");
       else setTraces((prev) => {
@@ -62,14 +62,14 @@ function Index() {
       });
       setLoading(false);
     });
-    const channel = supabase
+    const channel = db
       .channel(`traces-${Math.random().toString(36).slice(2)}`)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "traces" }, (payload) => {
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "traces" }, (payload: { new: TraceRow }) => {
         const row = payload.new as TraceRow;
         setTraces((prev) => (prev.some((t) => t.id === row.id) ? prev : [row, ...prev].slice(0, MAX)));
       })
       .subscribe();
-    return () => { active = false; void supabase.removeChannel(channel); };
+    return () => { active = false; void db.removeChannel(channel); };
   }, []);
 
   useEffect(() => {
@@ -253,7 +253,7 @@ function Index() {
               </dl>
               <h3 className="mt-6 mb-2 text-xs uppercase tracking-wider text-muted-foreground">Timing</h3>
               <div className="font-mono text-[11px]">
-                <div className="flex justify-between"><span>supabase.select traces</span><span className="text-muted-foreground">{dur(selected).toFixed(2)} ms</span></div>
+                <div className="flex justify-between"><span>db.select traces</span><span className="text-muted-foreground">{dur(selected).toFixed(2)} ms</span></div>
                 <div className="relative mt-0.5 h-2 rounded-sm bg-muted">
                   <div className="absolute h-2 rounded-sm" style={{ width: `${Math.min(100, Math.max(2, (dur(selected) / Math.max(1, stats.p95 * 1.5)) * 100))}%`, background: SERVICE_COLOR[selected.service ?? "rest"] }} />
                 </div>

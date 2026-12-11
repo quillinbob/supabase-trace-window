@@ -1,4 +1,4 @@
-import { supabase } from "@/integrations/supabase/client";
+import { db } from "@/lib/db";
 import type { Tables } from "@/integrations/supabase/types";
 
 export type TraceRow = Tables<"traces">;
@@ -18,10 +18,10 @@ export function statusFromError(error: { code?: string; status?: number } | null
 export async function sendPing(source: "auto" | "manual", name: string): Promise<void> {
   const trace_id = makeTraceId();
   const start = performance.now();
-  const res = await supabase.from("traces").select("id").limit(1);
+  const res = await db.from("traces").select("id").limit(1);
   const duration_ms = Math.round((performance.now() - start) * 100) / 100;
   const status = statusFromError(res.error, res.status);
-  const { error } = await supabase.from("traces").insert({
+  const { error } = await db.from("traces").insert({
     name, source, service: "rest", method: "GET", path: "/rest/v1/traces", status, duration_ms, trace_id,
   });
   if (error) throw new Error(error.message);
