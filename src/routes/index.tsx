@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { db } from "@/lib/db";
-import { percentile, sendPing, type TraceRow } from "@/lib/ping";
+import { fetchSpans, percentile, sendPing, type SpanRow, type TraceRow } from "@/lib/ping";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -27,6 +27,56 @@ type StatusFilter = "all" | "ok" | "4xx" | "5xx";
 const st = (t: TraceRow) => t.status ?? 0;
 const dur = (t: TraceRow) => Number(t.duration_ms ?? 0);
 const ms = (t: TraceRow) => new Date(t.created_at).getTime();
+
+// Spans are written just after the trace row, so retry briefly if none yet.
+function useSpans(traceId: string | null | undefined): SpanRow[] {
+  const [spans, setSpans] = useState<SpanRow[]>([]);
+  useEffect(() => {
+    setSpans([]);
+    if (!traceId) return;
+    let cancelled = false;
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = () => {
+      void fetchSpans(traceId).then((s) => {
+        if (cancelled) return;
+        if (s.length) setSpans(s);
+        else if (++tries < 4) timer = setTimeout(load, 700);
+      });
+    };
+    load();
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [traceId]);
+  return spans;
+}
+
+function spanColor(s: SpanRow) {
+  if (!s.parent_span_id) return "var(--chart-4)";
+  return s.name.startsWith("GET") ? "var(--chart-1)" : "var(--chart-2)";
+}
+
+function Waterfall({ spans, large = false }: { spans: SpanRow[]; large?: boolean }) {
+  if (!spans.length) {
+    return <p className={`font-mono text-muted-foreground ${large ? "text-sm" : "text-[11px]"}`}>No span breakdown for this trace.</p>;
+  }
+  const total = Math.max(1, ...spans.map((s) => s.start_ms + s.duration_ms));
+  return (
+    <div className={`space-y-2 font-mono ${large ? "text-sm" : "text-[11px]"}`}>
+      {spans.map((s) => (
+        <div key={s.span_id}>
+          <div className="flex justify-between gap-2">
+            <span className={`truncate ${s.parent_span_id ? "pl-4 text-muted-foreground" : "font-semibold"}`}>{s.parent_span_id ? "└ " : ""}{s.name}</span>
+            <span className="shrink-0">{s.duration_ms.toFixed(1)} ms</span>
+          </div>
+          <div className={`relative mt-0.5 rounded-sm bg-muted ${large ? "h-3" : "h-2"}`}>
+            <div className="absolute h-full rounded-sm" style={{ left: `${(s.start_ms / total) * 100}%`, width: `${Math.max(1, (s.duration_ms / total) * 100)}%`, background: spanColor(s) }} />
+          </div>
+          {!large && <div className="text-[10px] text-muted-foreground">span {s.span_id}</div>}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function statusClass(s: number) {
   return s >= 500 ? "text-destructive" : s >= 400 ? "text-warning" : "text-primary";
@@ -129,6 +179,8 @@ function Index() {
   );
 
   const selected = traces.find((t) => t.id === selectedId) ?? null;
+  const selectedSpans = useSpans(selected?.trace_id);
+  const latestSpans = useSpans(big ? latestHuman?.trace_id : null);
   const toggleService = (s: string) => setServices((prev) => {
     const n = new Set(prev); if (n.has(s)) n.delete(s); else n.add(s); return n;
   });
@@ -175,6 +227,7 @@ function Index() {
                 <div className="truncate text-5xl font-semibold text-primary">{latestHuman.name}</div>
                 <div className="mt-1 font-mono text-3xl">{dur(latestHuman).toFixed(0)} ms</div>
                 <div className="mt-2 truncate font-mono text-sm text-muted-foreground">trace {latestHuman.trace_id}</div>
+                <div className="mt-3"><Waterfall spans={latestSpans} large /></div>
               </div>
             ) : (
               <div className="mt-2 text-3xl text-muted-foreground">Waiting for the first PING…</div>
@@ -315,14 +368,8 @@ function Index() {
                   </>
                 )}
               </dl>
-              <h3 className="mt-6 mb-2 text-xs uppercase tracking-wider text-muted-foreground">Timing</h3>
-              <div className="font-mono text-[11px]">
-                <div className="flex justify-between"><span>db.select traces</span><span className="text-muted-foreground">{dur(selected).toFixed(2)} ms</span></div>
-                <div className="relative mt-0.5 h-2 rounded-sm bg-muted">
-                  <div className="absolute h-2 rounded-sm" style={{ width: `${Math.min(100, Math.max(2, (dur(selected) / Math.max(1, stats.p95 * 1.5)) * 100))}%`, background: SERVICE_COLOR[selected.service ?? "rest"] }} />
-                </div>
-                <p className="mt-2 text-muted-foreground">Bar scaled against 1.5× current p95.</p>
-              </div>
+              <h3 className="mt-6 mb-2 text-xs uppercase tracking-wider text-muted-foreground">Waterfall</h3>
+              <Waterfall spans={selectedSpans} />
             </div>
           ) : (
             <div className="grid h-full place-items-center text-center text-sm text-muted-foreground">
