@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { db } from "@/lib/db";
-import { fetchSpans, percentile, sendPing, type SpanRow, type TraceRow } from "@/lib/ping";
+import { fetchSpans, notifyRealtime, percentile, sendPing, type SpanRow, type TraceRow } from "@/lib/ping";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -41,7 +41,7 @@ function useSpans(traceId: string | null | undefined): SpanRow[] {
       void fetchSpans(traceId).then((s) => {
         if (cancelled) return;
         if (s.length) setSpans(s);
-        else if (++tries < 4) timer = setTimeout(load, 700);
+        else if (++tries < 8) timer = setTimeout(load, 700);
       });
     };
     load();
@@ -52,6 +52,7 @@ function useSpans(traceId: string | null | undefined): SpanRow[] {
 
 function spanColor(s: SpanRow) {
   if (!s.parent_span_id) return "var(--chart-4)";
+  if (s.name.startsWith("Realtime")) return "var(--chart-3)";
   return s.name.startsWith("GET") ? "var(--chart-1)" : "var(--chart-2)";
 }
 
@@ -121,6 +122,7 @@ function Index() {
       .channel(`traces-${Math.random().toString(36).slice(2)}`)
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "traces" }, (payload: { new: TraceRow }) => {
         const row = payload.new as TraceRow;
+        notifyRealtime(row.trace_id);
         setTraces((prev) => (prev.some((t) => t.id === row.id) ? prev : [row, ...prev].slice(0, MAX)));
       })
       .subscribe();

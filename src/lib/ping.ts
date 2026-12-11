@@ -44,19 +44,51 @@ export async function sendPing(source: "auto" | "manual", name: string): Promise
   const duration_ms = round(getEnd - t0);
   const status = statusFromError(res.error, res.status);
 
+  // Start listening before the insert so a fast Realtime event can't be missed.
+  const realtime = waitForRealtime(trace_id, 3000);
   const ins = await db.from("traces").insert({
     name, source, service: "rest", method: "GET", path: "/rest/v1/traces", status, duration_ms, trace_id, span_id,
   }).setHeader("traceparent", makeTraceparent(trace_id, insert_id));
   const end = performance.now();
-  if (ins.error) throw new Error(ins.error.message);
+  if (ins.error) { cancelRealtimeWait(trace_id); throw new Error(ins.error.message); }
+  const rtAt = await realtime; // null if this page isn't subscribed or it timed out
 
   const spans: SpanRow[] = [
-    { trace_id, span_id: root_id, parent_span_id: null, name: "ping", start_ms: 0, duration_ms: round(end - t0), status },
+    { trace_id, span_id: root_id, parent_span_id: null, name: "ping", start_ms: 0, duration_ms: round(Math.max(end, rtAt ?? 0) - t0), status },
     { trace_id, span_id, parent_span_id: root_id, name: "GET /rest/v1/traces", start_ms: 0, duration_ms, status },
     { trace_id, span_id: insert_id, parent_span_id: root_id, name: "POST /rest/v1/traces", start_ms: round(getEnd - t0), duration_ms: round(end - getEnd), status: ins.status || 201 },
   ];
+  if (rtAt !== null) {
+    // Client-only span: Supabase doesn't trace Realtime WebSocket traffic.
+    spans.push({ trace_id, span_id: makeSpanId(), parent_span_id: root_id, name: "Realtime → every screen", start_ms: round(getEnd - t0), duration_ms: round(rtAt - getEnd), status: 200 });
+  }
   // Span breakdown is best-effort: a failure here must not fail the ping.
   await db.from("spans").insert(spans);
+}
+
+// Realtime delivery timing: sendPing registers a waiter for its trace ID and
+// the page's Realtime subscription calls notifyRealtime when the row arrives.
+const realtimeWaiters = new Map<string, (at: number) => void>();
+
+export function notifyRealtime(traceId: string | null | undefined): void {
+  if (!traceId) return;
+  const waiter = realtimeWaiters.get(traceId);
+  if (waiter) {
+    realtimeWaiters.delete(traceId);
+    waiter(performance.now());
+  }
+}
+
+function waitForRealtime(traceId: string, timeoutMs: number): Promise<number | null> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => { realtimeWaiters.delete(traceId); resolve(null); }, timeoutMs);
+    realtimeWaiters.set(traceId, (at) => { clearTimeout(timer); resolve(at); });
+  });
+}
+
+function cancelRealtimeWait(traceId: string): void {
+  realtimeWaiters.get(traceId)?.(Number.NaN);
+  realtimeWaiters.delete(traceId);
 }
 
 export type SpanRow = {
