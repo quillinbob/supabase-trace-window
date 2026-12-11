@@ -1,12 +1,24 @@
 import { db } from "@/lib/db";
 import type { Tables } from "@/integrations/supabase/types";
 
-export type TraceRow = Tables<"traces">;
+export type TraceRow = Tables<"traces"> & { span_id: string | null };
 
-export function makeTraceId(): string {
-  const bytes = new Uint8Array(16);
+function randomHex(byteLength: number): string {
+  const bytes = new Uint8Array(byteLength);
   crypto.getRandomValues(bytes);
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export function makeTraceId(): string {
+  return randomHex(16);
+}
+
+export function makeSpanId(): string {
+  return randomHex(8);
+}
+
+export function makeTraceparent(traceId: string, spanId: string): string {
+  return `00-${traceId}-${spanId}-01`;
 }
 
 export function statusFromError(error: { code?: string; status?: number } | null, httpStatus?: number): number {

@@ -211,7 +211,12 @@ function Index() {
                     <td className={`whitespace-nowrap px-6 py-1.5 text-muted-foreground ${manual ? "border-l-2 border-primary" : ""}`}>
                       {new Date(time).toLocaleTimeString([], { hour12: false })}.{String(time % 1000).padStart(3, "0")}
                     </td>
-                    <td className="text-muted-foreground">{(t.trace_id ?? "").slice(0, 8)}</td>
+                    <td className="text-muted-foreground">
+                      <span className="flex items-center gap-1.5 whitespace-nowrap">
+                        {(t.trace_id ?? "").slice(0, 8)}
+                        {t.span_id && <span className="rounded-sm border border-border px-1 py-0.5 text-[9px] leading-none">W3C</span>}
+                      </span>
+                    </td>
                     <td><span className="flex items-center gap-1.5"><span className="size-2 rounded-full" style={{ background: SERVICE_COLOR[t.service ?? "rest"] }} />{t.service}</span></td>
                     <td className="max-w-0 truncate pr-4">
                       {manual && <span className="mr-2 rounded-sm bg-primary px-1.5 py-0.5 font-semibold text-primary-foreground">{t.name}</span>}
